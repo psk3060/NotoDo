@@ -1,5 +1,6 @@
 import logging
 
+from datetime import datetime, timedelta, timezone
 
 from model import TokenBlock
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,17 +13,17 @@ class TokenBaseRepository(BaseRepository):
     def __init__(self, session : AsyncSession):
         super().__init__(session)
     
-    async def insertBlock(self, user_id, access_jti, refresh_jti, expire_at, event_type):
-        """TODO Token 블랙리스트 등록
+    async def insertBlock(self, user_id, access_jti, refresh_jti, refresh_ttl, event_type):
+        """Refresh Token 블랙리스트 등록
             조건 : refresh_token 폐기(로그아웃, 신규 로그인)
-            로직 : access_token 블랙리스트는 Redis에 등록(TTL 자동 관리, O(1) 조회) - block:access:{jti}
+            로직 : refresh_token 블랙리스트는 PostgreSQL에 등록 - block:refresh:{jti}
                     expire_at 기준으로 TTL 설정 → 만료된 토큰은 자동 삭제
         """
         entity = TokenBlock(
             userId = user_id,
             accessJti = access_jti,
             refreshJti = refresh_jti,
-            expireAt = expire_at,
+            expireAt = datetime.now(timezone.utc) + timedelta(seconds=refresh_ttl),
             eventType = event_type
         )
         

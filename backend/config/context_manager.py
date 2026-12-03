@@ -66,7 +66,7 @@ async def _init_redis():
     )
     
     # token 관리용 redis 컨테이너(db = 4)
-    redis_container.token = redis.Redis(
+    redis_container.token_black = redis.Redis(
         host="localhost", port=6379, db=4, decode_responses=True
     )
     
@@ -132,8 +132,8 @@ async def _close_redis():
             await redis_container.refresh.close()
         if redis_container.ip:
             await redis_container.ip.close()
-        if redis_container.token:
-            await redis_container.token.close()
+        if redis_container.token_black:
+            await redis_container.token_black.close()
             
         logger.info("Redis 연결 해제")
     except Exception:
