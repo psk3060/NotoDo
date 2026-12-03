@@ -278,9 +278,10 @@ class HybridTodoServiceImpl(TodoService) :
         converted_data = []
         
         try :
-            '''읽기 : DB'''
+            # 읽기 : DB
             temp_result = await self.todo_repository.select_list(listRequest)
             
+            # 변환 : Notion 형태로
             converted_data = [
                 item.model_copy(update={"status": notion.to_notion_status_label(item.status), "priority" : notion.to_notion_priority_label(item.priority)})
                 for item in temp_result.data
