@@ -82,8 +82,6 @@ class TokenAuthServiceImpl(AuthService):
             # 신규 토큰 발급 및 저장
             await self.token_service.saveToken(loginRequest.userId, 'login', request, response)
             
-            
-            
             # IP COUNT 초기화 - 성공 시
             await self.ip_service.delete_ip(ip)
             
@@ -118,25 +116,18 @@ class TokenAuthServiceImpl(AuthService):
             
             # 1. refresh token 있을 경우 
             if refresh_token:
-                # black list 등록 : refresh_token
-                await self.token_service.regist_black(refresh_token, os.getenv('REFRESH_TOKEN_SECRET_KEY'))
-                
-                # refresh_token 폐기 - revoke
-                await self.token_service.revoke_refresh_token(refresh_token)
+                # refresh_token 폐기 - revoke(blacklist 등록도 포함)
+                await self.token_service.revoke_refresh_token(access_token, refresh_token)
             
-            # 2. access token 있을 경우
-            if access_token : 
-                # black list 등록 : access_token
-                await self.token_service.regist_black(access_token, os.getenv('ACCESS_TOKEN_SECRET_KEY'))
-
+            # black list 등록 : access_token
+            await self.token_service.regist_access_black(access_token=access_token, event_type="logout")
+            
         except Exception as e:
             logger.error(f"refresh token revoke 실패: {e}")
         finally:
             # 쿠키 삭제는 무조건 이뤄져야 함.
             self.deleteCookie(response)
 
-
-    
 
     def deleteCookie(self, response: Response) :
         '''Token 삭제

@@ -13,7 +13,7 @@ class TokenBaseRepository(BaseRepository):
     def __init__(self, session : AsyncSession):
         super().__init__(session)
     
-    async def insertBlock(self, user_id, access_jti, refresh_jti, refresh_ttl, event_type):
+    async def insertBlock(self, user_id, access_jti : str = None, refresh_jti : str = None, refresh_ttl = None, event_type = None):
         """Refresh Token 블랙리스트 등록
             조건 : refresh_token 폐기(로그아웃, 신규 로그인)
             로직 : refresh_token 블랙리스트는 PostgreSQL에 등록 - block:refresh:{jti}

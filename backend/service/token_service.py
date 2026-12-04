@@ -18,18 +18,18 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-def get_token_service(token_type : str | None = 'jwt'):
+def get_token_service(token_base_repository = TokenBaseRepository, token_type : str | None = 'jwt'):
     # token_type 환경변수로
     if token_type == 'jwt':
-        return JwtTokenServiceImpl(token_document_repository=TokenDocumentRepository(), token_base_repository=TokenBaseRepository())
+        return JwtTokenServiceImpl(token_base_repository = token_base_repository, token_document_repository=TokenDocumentRepository())
     
 
 class TokenService(ABC):
     
-    def __init__(self, token_document_repository: TokenDocumentRepository, token_base_repository : TokenBaseRepository):
-        self.token_document_repository = token_document_repository
+    def __init__(self, token_base_repository : TokenBaseRepository, token_document_repository: TokenDocumentRepository):
         self.token_base_repository = token_base_repository
-
+        self.token_document_repository = token_document_repository
+        
     # Token 저장 - 로그인 
     @abstractmethod
     def saveToken(self, user_id : str, issued_type : str, request : Request, response : Response) : ...
@@ -40,14 +40,18 @@ class TokenService(ABC):
     
     # 해당 refresh token 폐기
     @abstractmethod
-    def revoke_refresh_token(self, refresh_token : str): ...
+    def revoke_refresh_token(self, access_token : str, refresh_token : str): ...
     
     # refresh token 재발급
     @abstractmethod
-    async def reissue_refresh_token(self, refresh_token : str, request : Request, response : Response) : ...
+    async def reissue_refresh_token(self, access_token : str, refresh_token : str, request : Request, response : Response) : ...
     
     @abstractmethod
-    async def regist_black(self, access_token : str, refresh_token : str, event_type : str = "logout"): ...
+    async def regist_access_black(self, access_token : str, event_type : str = "logout"): ...
+    
+    @abstractmethod
+    async def regist_refresh_black(self, access_token : str, refresh_token : str, event_type : str = "logout"): ...
+    
     
     def saveCookie(self, token_type : str, token : str, response : Response) : 
         """쿠키에 저장
@@ -77,7 +81,6 @@ class TokenService(ABC):
 class JwtTokenServiceImpl(TokenService):
     """JWT 기반 토큰 서비스
     """
-    
     
     def jwt_payload_decode(self, token : str, secret_key : str) -> dict[str, Any]: 
         """jwt 기반 payload로 decode"""
@@ -177,36 +180,7 @@ class JwtTokenServiceImpl(TokenService):
         
         return result
     
-    async def regist_black(self, access_token : str, refresh_token : str, event_type : str = "logout"):
-        """ 해당 토큰을 black 리스트에 등록
-        token jti (expire_at - 현재시각)만큼 ttl 설정하여 블랙리스트에 등록
-        celery worker 등록하여 처리 할지 검토"""
-        # payload 얻기(토큰 유형, 만료 시간, 회원ID, jti 등이 보관)
-        
-        access_token_payload = self.jwt_payload_decode(access_token, os.getenv('ACCESS_TOKEN_SECRET_KEY'))
-        refresh_token_payload = self.jwt_payload_decode(refresh_token, os.getenv('REFRESH_TOKEN_SECRET_KEY'))
-        
-        access_user_id = access_token_payload['user_id']
-        refresh_user_id = refresh_token_payload['user_id']
-        
-        if access_user_id != refresh_user_id:
-            raise HTTPException(
-                status_code=400,
-                detail="Token의 사용자 ID가 올바르지 않습니다."
-            )
-
-        # TODO : 블랙리스트 등록 로직 구현 및 파라미터 정리(DB에 등록)
-        await self.token_base_repository.insertBlock(access_user_id, access_token_payload['jti'], refresh_token_payload['jti'], refresh_token_payload['exp'], event_type)
-        
-        # TODO : Redis에 access_token 블랙리스트 등록(만료시간 기준으로 TTL 설정)
-        
-        
-        
-        await self.token_base_repository.commit()
-        
-        
-        
-        
+    
         
     async def saveToken(self, user_id : str, issued_type : str, request : Request, response : Response) -> dict[str] :
         
@@ -264,6 +238,8 @@ class JwtTokenServiceImpl(TokenService):
     
     async def revoke_user_refresh_tokens(self, user_id: str):
         """사용자 기준 - 기존 refresh token 폐기(로그아웃 생략 대비)"""
+        
+        # 1. Redis에서 해당 user_id 기준 refresh token 조회 후 삭제
         pattern = f"refresh:{user_id}:*"
         cursor = 0
         keys_to_delete = []
@@ -275,20 +251,34 @@ class JwtTokenServiceImpl(TokenService):
             
             if cursor == 0:
                 break
-        
+
         if keys_to_delete:
             await redis_container.refresh.delete(*keys_to_delete)
         
-        await self.token_document_repository.revoke(revoke_reason="login", user_id = user_id)
+        # 2. Refresh Token 블랙리스트 등록(PostgreSQL에서 조회 - 회원ID 기반)
+        try:
+            
+            logger.info("블랙 리스트 등록 - access_token은 없으므로, refresh_token만 블랙리스트 등록(회원ID 기준)")
+            # 1. refreh_token 조회(기준은 userId) - DB에서 조회
+            await self.token_document_repository.find_list(user_id=user_id)
+            
+            # TODO 블랙리스트 등록
+            
+
+        except Exception as e:
+            logger.error(f"블랙리스트 등록 실패: {e}")
         
+        # 3. PostgreSQL에서 해당 user_id 기준 refresh token 폐기
+        await self.token_document_repository.revoke(revoke_reason="login", user_id = user_id)
     
-    async def revoke_refresh_token(self, refresh_token : str):
+    
+    async def revoke_refresh_token(self, access_token : str, refresh_token : str):
         """refresh token 폐기"""
         
         try :
             refresh_token_hash = replace_hash_string(refresh_token)
             
-            payload = self.jwt_payload_decode(refresh_token, os.getenv('REFRESH_TOKEN_SECRET_KEY', ''))
+            payload = self.jwt_payload_decode(refresh_token, os.getenv('REFRESH_TOKEN_SECRET_KEY'))
         
             key = f"refresh:{payload['user_id']}:{payload['jti']}"
             
@@ -308,12 +298,16 @@ class JwtTokenServiceImpl(TokenService):
             await self.token_document_repository.revoke(revoke_reason = "logout", user_id=user_id, refresh_token_hash = refresh_token_hash, refresh_token_jti = payload['jti'])
             
         except Exception as e:
-            print(e)
+            logger.error(f"refresh token revoke 실패: {e}")
+        finally :
+            # Black 리스트 등록 - refresh_token만 등록
+            await self.regist_refresh_black(access_token=access_token, refresh_token=refresh_token, event_type="logout")
     
     
-    
-    async def reissue_refresh_token(self, refresh_token : str, request : Request, response : Response) :
-        """refresh token 재발급"""
+    async def reissue_refresh_token(self, access_token : str, refresh_token : str, request : Request, response : Response) :
+        """
+        Refresh Token 재발급
+        """
         try :
             refresh_token_hash : str = replace_hash_string(refresh_token)
             
@@ -342,7 +336,80 @@ class JwtTokenServiceImpl(TokenService):
         except Exception as e:
             raise e
         finally :
-            # TODO (expire_at - 현재시각) ttl 설정하여 Refresh 토큰을 블랙리스트에 등록
-            logger.info("블랙리스트에 등록 완료")
+            # 블랙리스트 등록 - access_token, refresh_token 모두 등록
+            await self.regist_access_black(access_token=access_token, event_type="refresh")
+            await self.regist_refresh_black(access_token=access_token, refresh_token=refresh_token, event_type="refresh")
     
+    
+    
+    async def regist_access_black(self, access_token : str, event_type : str = "logout"):
+        """
+        access_token 블랙리스트 등록
+            1. access_token은 기능 호출 시(미들웨어에서) 블랙리스트에서 체크 - 강제 로그아웃
+            2. Redis에만 등록 - (expire_at - 현재시각)만큼 ttl 설정
+            3. 로그아웃, 토큰 갱신 시 호출
+        """
+        if not access_token:
+                                        raise HTTPException(
+                                            status_code=400,
+                                            detail="Token이 올바르지 않습니다."
+                                        )
+        
+        access_token_payload = self.jwt_payload_decode(access_token, os.getenv('ACCESS_TOKEN_SECRET_KEY'))
+        
+        access_exp = access_token_payload['exp']
+
+        # 동일한 토큰은 생성이 안 되어야 정상
+        access_key = f"token_black:{access_token_payload['jti']}"
+        
+        # Redis에 access_token 블랙리스트 등록(만료시간 기준으로 TTL 설정) - 등록 실패 시 = 트랜잭션에 영향 없음
+        # 유효한 시간을 정수로 입력해야 함(만료시간 - 현재시간을 초로 계산)
+        access_ttl = access_exp - int(datetime.now(timezone.utc).timestamp())
+        
+        await redis_container.token_black.set(access_key, replace_hash_string(access_token), ex=access_ttl)
+
+    
+    async def regist_refresh_black(self, access_token : str, refresh_token : str, event_type : str = "logout"):
+        """
+        refresh_token 블랙리스트 등록
+            1. refresh_token은 DB에 블랙리스트 등록
+            2. (expire_at - 현재시각) ttl 설정하여 블랙리스트에 등록(남은 시간 확인용)
+            3. 로그아웃, 토큰 갱신, 새로 로그인 시 기존 활성화 되어 있던 토큰들은 모두 등록
+            4. 관리자가 직접 무효화할 수 있도록 하기 위해 DB에 저장
+            5. access_token 갱신할 때, 블랙리스트에 등록되어 있는지 체크 검토
+        """
+        
+        if not access_token:
+                                raise HTTPException(
+                                    status_code=400,
+                                    detail="Token이 올바르지 않습니다."
+                                )
+        
+        if not refresh_token:
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Token이 올바르지 않습니다."
+                        )
+        
+        access_token_payload = self.jwt_payload_decode(access_token, os.getenv('ACCESS_TOKEN_SECRET_KEY'))
+        access_token_jti = access_token_payload['jti']
+        access_token_user_id = access_token_payload['user_id']
+        
+        refresh_token_payload = self.jwt_payload_decode(refresh_token, os.getenv('REFRESH_TOKEN_SECRET_KEY'))
+        user_id = refresh_token_payload['user_id']
+        refresh_exp = refresh_token_payload['exp']
+        refresh_ttl = refresh_exp - int(datetime.now(timezone.utc).timestamp())
+        refresh_token_jti = refresh_token_payload['jti']
+        
+        if access_token_user_id != user_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Token의 사용자 ID가 올바르지 않습니다."
+            )
+        
+        # 블랙리스트 등록 로직 구현 및 파라미터 정리(DB에 등록)
+        await self.token_base_repository.insertBlock(user_id, access_jti=access_token_jti, refresh_jti=refresh_token_jti, refresh_ttl=refresh_ttl, event_type=event_type)
+        
+        await self.token_base_repository.commit()
+        
     

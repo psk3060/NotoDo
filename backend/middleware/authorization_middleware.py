@@ -9,6 +9,7 @@ from sqlalchemy import func, select, and_, delete
 import jwt, json
 from utils.token_utils import decodeAccessToken
 
+from core.redis_container import redis_container
 
 class AuthorizationMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
@@ -43,30 +44,18 @@ class AuthorizationMiddleware(BaseHTTPMiddleware):
             if token_type != "access":
                 return JSONResponse(status_code=403,content={"code" : "wrong_token_type", "message" : f"'{token_type}' 토큰은 이 API에서 사용할 수 없습니다."})
             
-            
             token_user_id = json_data["user_id"]
-    
+            token_jti = json_data["jti"]
             # 2. Token의 userId와 Header의 userId 비교 : 일치할 경우, 정상. 일치하지 않을 경우 블랙리스트 처리
             if user_id != token_user_id:
                 return JSONResponse(status_code=403,content={"code" : "user_mismatch", "message" : "요청한 회원ID와 토큰의 사용자ID가 일치하지 않습니다.", "force_logout": True})
-
-
-            is_token_blacklisted = False
             
-            # 3. Access Token이 블랙리스트에 등록되어 있을 경우, 처리(401) - Redis에서 조회
-            # DB에도 등록은 하지만, 데이터가 계속 늘어나는 만큼 Redis에서 조회하는 것이 더 효율적일 것으로 판단. DB는 기록용으로만 사용
-            async with AsyncSessionLocal() as session:
-                token_stmt = select(TokenBlock).where(TokenBlock.accessJti == json_data["jti"])
-                result = await session.execute(token_stmt)
-                
-                # scalar_one_or_none의 경우, 2개 이상일 경우 에러 발생. 따라서, scalar()로 변경
-                block_token = result.scalar()
-                
-                if block_token:
-                    is_token_blacklisted = True
+            # 3. Access Token이 Access 블랙리스트(Redis)에 등록되어 있을 경우, 강제 로그아웃
+            key = f"token_black:{token_jti}"
             
+            find_black_token = await redis_container.token_black.get(key)
             
-            if is_token_blacklisted:
+            if find_black_token:
                 return JSONResponse(status_code=401,content={"code" : "token_blacklist", "message" : "해당 토큰은 사용 중지된 토큰입니다.", "force_logout": True})
             
             request.state.user = json_data["user_id"]

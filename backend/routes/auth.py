@@ -12,7 +12,7 @@ from service import UserServiceImpl
 
 from service import get_token_service
 
-from repository import UserBaseRepository
+from repository import UserBaseRepository, TokenBaseRepository
 
 from model import LoginRequest, LoginResponse, PublicKeyResponse
 
@@ -29,7 +29,7 @@ def get_auth_service(
     session : AsyncSession = Depends(get_pg_session)
 ) -> AuthService:
     user_service = UserServiceImpl(UserBaseRepository(session))
-    token_service = get_token_service('jwt')
+    token_service = get_token_service(TokenBaseRepository(session), 'jwt')
     ip_service = RedisManageIpServiceImpl()
     
     return TokenAuthServiceImpl(token_service=token_service, user_service=user_service, ip_service=ip_service)
@@ -75,12 +75,13 @@ async def logout(request : Request
 async def refreshToken(request : Request, response: Response, token_service : TokenService = Depends(get_token_service)) :
     '''Refresh Token 갱신'''
     
+    access_token = request.cookies.get("access_token")
     refresh_token = request.cookies.get("refresh_token")
     
     if not refresh_token :
         return JSONResponse(status_code=401,content={"code" : "empty_token", "message" : "토큰이 비어있습니다."})
     
-    await token_service.reissue_refresh_token(refresh_token, request, response)
+    await token_service.reissue_refresh_token(access_token, refresh_token, request, response)
     
     return {"status_code" : 200, "message": "토큰이 갱신되었습니다."}
     
