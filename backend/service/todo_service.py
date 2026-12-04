@@ -273,6 +273,7 @@ class HybridTodoServiceImpl(TodoService) :
         self.condition_service = condition_service
     
     async def read_todos(self, listRequest : TodoListRequest) -> TodoListResponse:
+        """DB에서 읽은 후, Notion 결과로 변환하여 Return"""
         total = 0
         totalPages = 0
         converted_data = []
