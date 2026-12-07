@@ -1,7 +1,7 @@
 import os, jwt, json
 
 def decodeAccessToken(access_token : str, decoding_token_type : str | None = 'jwt') -> str:
-    
+        
         SECRET_KEY = os.getenv('ACCESS_TOKEN_SECRET_KEY')
         TOKEN_ALGORITHM = os.getenv('TOKEN_ALGORITHM') 
         TOKEN_ISSUER = os.getenv('TOKEN_ISSUER', 'localhost')
@@ -18,7 +18,7 @@ def decodeAccessToken(access_token : str, decoding_token_type : str | None = 'jw
                 payload = jwt.decode(access_token, SECRET_KEY, algorithms=[TOKEN_ALGORITHM], issuer = TOKEN_ISSUER)
     
             payload["code"] = "success"
-            payload["message"] = "토큰이 정상적으로 인코딩 되었습니다."
+            payload["message"] = "토큰이 정상적으로 디코딩 되었습니다."
             
             return json.dumps(payload)
         

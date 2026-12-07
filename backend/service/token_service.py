@@ -257,14 +257,18 @@ class JwtTokenServiceImpl(TokenService):
         
         # 2. Refresh Token 블랙리스트 등록(PostgreSQL에서 조회 - 회원ID 기반)
         try:
+            # 2-1. refreh_token 조회(기준은 userId) - DB에서 조회
+            refresh_tokens = await self.token_document_repository.find_list(user_id=user_id)
             
-            logger.info("블랙 리스트 등록 - access_token은 없으므로, refresh_token만 블랙리스트 등록(회원ID 기준)")
-            # 1. refreh_token 조회(기준은 userId) - DB에서 조회
-            await self.token_document_repository.find_list(user_id=user_id)
+            if refresh_tokens and len(refresh_tokens) > 0:
+                
+                for t in refresh_tokens:
+                    access_token_jti = t.access_token_jti
+                    refresh_token_jti = t.refresh_token_jti
+                    
+                    await self.regist_all_black(user_id=user_id, access_token_jti=access_token_jti, refresh_token_jti=refresh_token_jti)
+                    
             
-            # TODO 블랙리스트 등록
-            
-
         except Exception as e:
             logger.error(f"블랙리스트 등록 실패: {e}")
         
@@ -413,3 +417,20 @@ class JwtTokenServiceImpl(TokenService):
         await self.token_base_repository.commit()
         
     
+    
+    async def regist_all_black(self, user_id : str, access_token_jti : str, refresh_token_jti : str):
+        """
+        변환 없이, JTI 기반으로 블랙리스트 등록
+            1. JTI 기반
+            2. 만료 시간은 현재 시간으로 등록
+            3. event_type은 "login"
+        
+        해당 메소드 구현 이유
+            - 현재 활성화된 토큰을 보관하고 있는 기준은 JTI. regist_[access, refresh]_black 메소드의 호출을 통해 블랙 리스트 등록 불가
+            - 현재 활성화된 토큰은 JTI로 보관. JTI를 통해 Token을 변환 또는 조회해야 하는데, 조회는 DB를 통해 가능하지만, 리소스 소요(만료 기간 때문에 해당 리소스 소요를 감수할 필요는 없음) 
+        """
+        await self.token_base_repository.insertBlock(user_id, access_jti=access_token_jti, refresh_jti=refresh_token_jti, refresh_ttl=0, event_type="login")
+
+        await self.token_base_repository.commit()
+        
+        return None
