@@ -273,14 +273,16 @@ class HybridTodoServiceImpl(TodoService) :
         self.condition_service = condition_service
     
     async def read_todos(self, listRequest : TodoListRequest) -> TodoListResponse:
+        """DB에서 읽은 후, Notion 결과로 변환하여 Return"""
         total = 0
         totalPages = 0
         converted_data = []
         
         try :
-            '''읽기 : DB'''
+            # 읽기 : DB
             temp_result = await self.todo_repository.select_list(listRequest)
             
+            # 변환 : Notion 형태로
             converted_data = [
                 item.model_copy(update={"status": notion.to_notion_status_label(item.status), "priority" : notion.to_notion_priority_label(item.priority)})
                 for item in temp_result.data

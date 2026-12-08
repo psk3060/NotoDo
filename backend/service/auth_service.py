@@ -1,4 +1,4 @@
-import logging
+import logging, os
 
 from core.rsa_mamanger import rsa_manager
 
@@ -13,17 +13,18 @@ from model import LoginRequest, LoginResponse
 
 from utils.security_utils import verify_password
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
 logger = logging.getLogger(__name__)
 
 class AuthService(ABC):
     '''SocialAuthServiceImpl도 추가 가능'''
     @abstractmethod
-    def login(loginRequest : LoginRequest, request: Request, response: Response) -> LoginResponse:
-        pass
-    
+    async def login(loginRequest : LoginRequest, request: Request, response: Response) -> LoginResponse: ...
     @abstractmethod
-    def logout(request : Request, response : Response):
-        pass
+    async def logout(request : Request, response : Response): ...
     
 
 class TokenAuthServiceImpl(AuthService):
@@ -33,7 +34,7 @@ class TokenAuthServiceImpl(AuthService):
         self.token_service = token_service
         self.user_service = user_service
         self.ip_service = ip_service
-    
+        
     
     async def login(self, loginRequest : LoginRequest, request: Request, response: Response) -> LoginResponse:
         '''Login 처리 메소드
@@ -81,8 +82,6 @@ class TokenAuthServiceImpl(AuthService):
             # 신규 토큰 발급 및 저장
             await self.token_service.saveToken(loginRequest.userId, 'login', request, response)
             
-            
-            
             # IP COUNT 초기화 - 성공 시
             await self.ip_service.delete_ip(ip)
             
@@ -109,20 +108,25 @@ class TokenAuthServiceImpl(AuthService):
         
     
     async def logout(self, request, response) -> None:
+        
+        access_token = request.cookies.get("access_token")
         refresh_token = request.cookies.get("refresh_token")
 
         try :
-            # Refresh Token 있을 경우
+            
+            # 1. refresh token 있을 경우 
             if refresh_token:
-                await self.token_service.revoke_refresh_token(refresh_token)
+                # refresh_token 폐기 - revoke(blacklist 등록도 포함)
+                await self.token_service.revoke_refresh_token(access_token, refresh_token)
+            
+            # black list 등록 : access_token
+            await self.token_service.regist_access_black(access_token=access_token, event_type="logout")
+            
         except Exception as e:
             logger.error(f"refresh token revoke 실패: {e}")
         finally:
             # 쿠키 삭제는 무조건 이뤄져야 함.
             self.deleteCookie(response)
-
-
-
 
 
     def deleteCookie(self, response: Response) :

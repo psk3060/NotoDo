@@ -1,11 +1,17 @@
 from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from db.postgres.client_config import AsyncSessionLocal
+
+from model.base import TokenBlock
+from sqlalchemy import func, select, and_, delete
+
 import jwt, json
 from utils.token_utils import decodeAccessToken
 
+from core.redis_container import redis_container
 
-class JWTMiddleware(BaseHTTPMiddleware):
+class AuthorizationMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         
         force_logout = False
@@ -30,7 +36,6 @@ class JWTMiddleware(BaseHTTPMiddleware):
             return JSONResponse(status_code=401,content={"code" : "empty_token", "message" : "토큰이 비어있습니다."})
         
         try :
-            
             # 1. Token 검증(만료, 유효성, 기타 에러만 검증)
             json_data = json.loads(decodeAccessToken(access_token, 'jwt'))
 
@@ -39,13 +44,20 @@ class JWTMiddleware(BaseHTTPMiddleware):
             if token_type != "access":
                 return JSONResponse(status_code=403,content={"code" : "wrong_token_type", "message" : f"'{token_type}' 토큰은 이 API에서 사용할 수 없습니다."})
             
-            
             token_user_id = json_data["user_id"]
-    
-            # 2. Token의 userId와 Header의 userId 비교 : 일치할 경우, 정상. 일치하지 않을 경우 블랙리스트 처리(TODO)
+            token_jti = json_data["jti"]
+            # 2. Token의 userId와 Header의 userId 비교 : 일치할 경우, 정상. 일치하지 않을 경우 블랙리스트 처리
             if user_id != token_user_id:
                 return JSONResponse(status_code=403,content={"code" : "user_mismatch", "message" : "요청한 회원ID와 토큰의 사용자ID가 일치하지 않습니다.", "force_logout": True})
-
+            
+            # 3. Access Token이 Access 블랙리스트(Redis)에 등록되어 있을 경우, 강제 로그아웃
+            key = f"token_black:{token_jti}"
+            
+            find_black_token = await redis_container.token_black.get(key)
+            
+            if find_black_token:
+                return JSONResponse(status_code=401,content={"code" : "token_blacklist", "message" : "해당 토큰은 사용 중지된 토큰입니다.", "force_logout": True})
+            
             request.state.user = json_data["user_id"]
             
         except jwt.ExpiredSignatureError as e:
@@ -59,9 +71,10 @@ class JWTMiddleware(BaseHTTPMiddleware):
                 content={"code": "invalid", "message": "유효하지 않은 토큰입니다.", "force_logout" : True}
             )
         except Exception as e:
+            print(f"AuthorizationMiddleware Error: {str(e)}")
             return JSONResponse(
                 status_code=500,
-                content={"code": "fail", "message": str(e) or "Service Error"}
+                content={"code": "fail", "message": str(e) or "Service Error", "force_logout" : True}
             )
             
         
