@@ -22,10 +22,18 @@ export default function Header() {
             <div className="container d-flex justify-content-between align-items-center">
                 <h1 
                     className="h4 mb-0 cursor-pointer"
+                    onClick={() => navigate(ROUTES.MAIN)}
+                    style={{ cursor : 'pointer' }}
+                    >
+                    Main
+                </h1>
+
+                <h1 
+                    className="h4 mb-0 cursor-pointer"
                     onClick={() => navigate(ROUTES.TODOS)}
                     style={{ cursor : 'pointer' }}
                     >
-                    Todo App
+                    Todo
                 </h1>
 
                 {

@@ -19,6 +19,7 @@ export const API_ENDPOINTS = {
 // Routes
 export const ROUTES = {
     HOME : '/',
+    MAIN : '/main',
     LOGIN : '/login',
     TODOS : '/todos',
     TODO_DETAIL : (id : string) => `/todos/${id}`

@@ -1,4 +1,5 @@
 import Login from "@/features/auth/components/Login";
+import Main from "@/features/main/components/Main";
 import TodoForm from "@/features/todo/components/TodoForm";
 import TodoListPaging from "@/features/todo/components/TodoListPaging";
 import ProtectedRoute from "@/shared/components/ProtectedRoute";
@@ -14,6 +15,11 @@ interface RouteConfig {
 export const routes : RouteConfig[] = [
     { path : ROUTES.HOME, element : <Login /> }
     , { path : ROUTES.LOGIN, element : <Login /> }
+    , { path : ROUTES.MAIN, element : (
+        <ProtectedRoute>
+            <Main />
+        </ProtectedRoute>
+    )}
     , { path : ROUTES.TODOS, element : (
         <ProtectedRoute>
             <TodoListPaging />

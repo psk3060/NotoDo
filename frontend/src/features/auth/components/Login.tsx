@@ -26,7 +26,9 @@ export default function Login() {
       const success = await login(userId, password);
 
       if(success) {
-        navigate(ROUTES.TODOS);
+        // navigate(ROUTES.TODOS);
+        navigate(ROUTES.MAIN);
+
       }
 
     }
